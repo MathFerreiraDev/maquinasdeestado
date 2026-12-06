@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="pt-BR">
+ <head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>FSM Elevador — Mealy x Moore</title>
+  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&amp;family=VT323&amp;display=swap" rel="stylesheet">
+  <style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#05050c;overflow:hidden}
+body{display:flex;flex-direction:column;align-items:center;font-family:'Press Start 2P',monospace;color:#cfe}
+#bar{width:100%;display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center;justify-content:center;padding:6px 10px;background:#10122a;border-bottom:4px solid #2a2f66}
+#bar .t{font-size:10px;color:#ffe94a;margin-right:8px;letter-spacing:1px}
+button,select{font-family:'Press Start 2P',monospace;font-size:9px;color:#05050c;background:#38f6ff;border:0;padding:9px 10px;margin:3px;cursor:pointer;
+box-shadow:0 -3px 0 #05050c,0 3px 0 #05050c,-3px 0 0 #05050c,3px 0 0 #05050c,inset -3px -3px 0 rgba(0,0,0,.3),inset 3px 3px 0 rgba(255,255,255,.35)}
+button:hover,select:hover{background:#9bfbff}
+button:active{background:#1fb8c4}
+#play{background:#5cff6a}#play:hover{background:#a6ffad}
+#reset{background:#ff8a2a}#pause{background:#ffe94a}
+#clock{font-size:9px;color:#8a90c0;min-width:90px;text-align:center}
+#wrap{flex:1;min-height:0;width:100%;display:flex;align-items:center;justify-content:center}
+canvas{image-rendering:pixelated;image-rendering:crisp-edges;display:block;background:#080a18}
+@media(max-width:700px){#bar .t{display:none}button,select{font-size:8px;padding:8px}}
+</style>
+ </head>
+ <body>
+  <div id="bar">
+   <span class="t">FSM ELEVADOR</span> <button id="play">▶ PLAY ANIMAÇÃO COMPLETA</button> <button id="step">STEP (1 CLOCK)</button> <button id="pause">PAUSAR</button> <button id="reset">REINICIAR</button> <select id="speed" aria-label="Velocidade"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="1.5">1.5x</option></select> <span id="clock"></span>
+  </div>
+  <div id="wrap">
+   <canvas id="cv" width="960" height="620" aria-label="Animação de máquina de estados finitos de um elevador"></canvas>
+  </div>
+  <script>
+const W=960,H=620,CYC=2.0;
+const cv=document.getElementById('cv'),c=cv.getContext('2d');
+const K={bg:'#080a18',cy:'#38f6ff',mg:'#ff3df2',gr:'#5cff6a',ye:'#ffe94a',or:'#ff8a2a',wh:'#f4f4ff',dim:'#2a2f66',dim2:'#12163a',gy:'#8a90c0',red:'#ff4a3a'};
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),q2=v=>Math.round(v/2)*2;
+function R(x,y,w,h,col){c.fillStyle=col;c.fillRect(Math.round(x),Math.round(y),Math.round(w),Math.round(h))}
+function T(s,x,y,col,al='left',sz=8){c.font=sz+'px "Press Start 2P",monospace';c.fillStyle=col;c.textAlign=al;c.textBaseline='top';c.fillText(s,Math.round(x),Math.round(y))}
+function V(s,x,y,col,sz,al){c.font=sz+'px VT323,monospace';c.fillStyle=col;c.textAlign=al||'center';c.textBaseline='middle';c.fillText(s,x,y)}
+function box(x,y,w,h,b,f,t=2){R(x,y,w,h,b);R(x+t,y+t,w-2*t,h-2*t,f)}
+function line(x0,y0,x1,y1,col,s=2){x0=q2(x0);y0=q2(y0);x1=q2(x1);y1=q2(y1);const n=Math.max(Math.abs(x1-x0),Math.abs(y1-y0))/s;for(let i=0;i<=n;i++){const t=n?i/n:0;R(q2(x0+(x1-x0)*t),q2(y0+(y1-y0)*t),s,s,col)}}
+function dashRect(x,y,w,h,col){for(let i=0;i<w;i+=8){R(x+i,y,4,2,col);R(x+i,y+h-2,4,2,col)}for(let i=0;i<h;i+=8){R(x,y+i,2,4,col);R(x+w-2,y+i,2,4,col)}}
+const DIG={0:['01110','10001','10011','10101','11001','10001','01110'],1:['00100','01100','00100','00100','00100','00100','01110']};
+function digit(d,x,y,s,col){DIG[d].forEach((r,j)=>{for(let i=0;i<5;i++)if(r[i]==='1')R(x+i*s,y+j*s,s,s,col)})}
+const SPR=['..yyyy..','.yyyyyy.','.ykyykY.','.yyyyyy.','..yyyy..','.bbbbbb.','bbbbbbbb','.bbbbbb.','.dd..dd.','.dd..dd.'];
+const SPC={y:'#ffd27a',k:'#10122a',Y:'#10122a',b:'#38b6ff',d:'#5a5f99'};
+function sprite(x,y,s,blink){SPR.forEach((r,j)=>{for(let i=0;i<8;i++){const ch=r[i];if(ch!=='.'){let col=SPC[ch];if(blink&&(ch==='k'||ch==='Y'))col=SPC.y;R(x+i*s,y+j*s,s,s,col)}}})}
+function gear(cx,cy,r,a,col){for(let t=0;t<64;t++){const an=t/64*6.283;R(q2(cx+Math.cos(an)*r),q2(cy+Math.sin(an)*r),2,2,col)}
+for(let i=0;i<8;i++){const an=a+i*Math.PI/4;R(q2(cx+Math.cos(an)*(r+3))-1,q2(cy+Math.sin(an)*(r+3))-1,4,4,col)}
+for(let i=0;i<4;i++){const an=a+i*Math.PI/2;line(cx,cy,cx+Math.cos(an)*(r-2),cy+Math.sin(an)*(r-2),col)}R(cx-2,cy-2,4,4,K.wh)}
+/* ---------- simulação ---------- */
+const NAMES={0:'TÉRREO',1:'1º ANDAR',2:'2º ANDAR',4:'SUBINDO',5:'DESCENDO'};
+let S,paused=false,speed=1,stepGoal=0,film=null,wait=null,filmT=0,focus=null,frozen=false,cap={text:'',chars:0,who:'SISTEMA'};
+function init(){S={sub:0,acc:0,floor:0,target:0,dir:0,st:0,btn:false,btnCode:0,btnT:0,glitch:0,glPend:false,fake:2,door:0,
+ h:{clk:[],call:[],st:[],me:[],mo:[]},cyc:[],edge:null};
+ S.cyc[0]={st:0,call:0,me:0,mo:0};record(0)}
+function sig(){return S.btn||S.glitch>0}
+function code(){return S.btn?S.btnCode:S.fake}
+function record(k){const s=sig()?1:0,mv=S.st>=4?1:0;let me=mv?1:(s&&code()!==S.floor?1:0);
+ S.h.clk.push(k%16<8?1:0);S.h.call.push(s);S.h.st.push(S.st);S.h.me.push(me);S.h.mo.push(mv);
+ const cy=S.cyc[Math.floor(k/16)];cy.call=Math.max(cy.call,s);cy.me=Math.max(cy.me,me);cy.st=S.st;cy.mo=mv}
+function stepSub(){
+ S.sub++;const k=S.sub;
+ if(S.glitch>0)S.glitch--;
+ if(S.glPend&&k%16===1){S.glitch=4;S.glPend=false}
+ if(k%16===0){
+  const s=sig(),cd=code(),prev=S.st;let nx=prev;
+  if(prev<4){if(s){if(cd>S.floor){nx=4;S.dir=1;S.target=cd}else if(cd<S.floor){nx=5;S.dir=-1;S.target=cd}}}
+  else{S.floor+=S.dir;if(S.floor===S.target){nx=S.floor;S.dir=0}}
+  S.st=nx;S.edge=(nx!==prev||nx>=4)?{from:prev,to:nx,t0:k/16}:null;
+  S.btn=false;S.cyc[k/16]={st:nx,call:0,me:0,mo:0};
+ }
+ record(k);
+}
+function simAdvance(dt){const cy=dt/CYC;S.acc+=cy*16;
+ while(S.acc>=1){S.acc-=1;stepSub();if(stepGoal&&S.sub>=stepGoal){stepGoal=0;S.acc=0;paused=true;ui();break}}
+ const tgt=S.st>=4?1:0;S.door+=clamp(tgt-S.door,-cy*2.5,cy*2.5)}
+function pressCall(cd){if(S.st>=4||S.btn)return false;S.btn=true;S.btnCode=cd;S.btnT=performance.now();return true}
+function glitch(){if(S.st>=4||S.glitch>0||S.glPend)return false;S.fake=S.floor===0?2:0;const r=S.sub%16;if(16-r>=6)S.glitch=4;else S.glPend=true;S.glT=performance.now();return true}
+/* ---------- filme ---------- */
+const say=(t,f)=>({say:t,f}),Wt=s=>({t:s}),Ho=s=>({t:s,fz:1}),Ed=()=>({edge:1}),Ph=p=>({ph:p}),Ac=fn=>({fn});
+function* script(){
+ const B='PROF. BIT';
+ yield say('Bem-vindo ao laboratório! Hoje vamos entender uma Máquina de Estados Finitos (FSM) usando um elevador de 3 andares.','shaft');yield Wt(9);
+ yield say('Uma FSM é um circuito digital com memória: o ESTADO atual. A cada borda de subida do clock, ela olha a entrada e decide o próximo estado.','scope');yield Wt(11);
+ yield say('Nosso elevador tem 5 estados, codificados em 3 bits Q2 Q1 Q0. Três deles são parados: 000 Térreo, 001 primeiro andar e 010 segundo andar.','crt');yield Wt(12);
+ yield say('Os outros dois são de movimento: 100 SUBINDO e 101 DESCENDO. Nesses estados a cabine anda e as portas ficam fechadas. Repare nas setas do diagrama!','crt');yield Wt(11);
+ yield say('Este display LED mostra Q2 Q1 Q0 em tempo real. Agora estamos em 000: Térreo, parado, portas abertas.','led');yield Wt(12);
+ yield say('Embaixo está o osciloscópio: CLOCK, CHAMADA (a entrada), ESTADO (os 3 bits) e as duas saídas: MOTOR MEALY e MOTOR MOORE.','scope');yield Wt(12);
+ yield say('A fita de bits alinha cada ciclo de clock: entrada, estado, saída Mealy e saída Moore. O amarelo marca quando Mealy e Moore discordam.','ribbon');yield Wt(12);
+ yield say('A diferença-chave: a saída de Moore depende só do ESTADO. A saída de Mealy depende do ESTADO e da ENTRADA, por isso pode reagir antes do clock.','scope');yield Wt(12);
+ yield say('Primeira experiência: vou chamar o elevador ao 2º andar. Olhe a linha MOTOR MEALY no instante em que eu apertar o botão.','buttons');yield Wt(9);
+ yield Ph(0.3);yield Ac(()=>pressCall(2));yield Wt(0.5);
+ yield say('Congelei o tempo! A CHAMADA foi para 1 e o MOTOR MEALY subiu NA HORA, sem esperar o clock. Mas o estado ainda é 000 e o MOORE continua em 0.','mealy');yield Ho(11);
+ yield say('Soltando o tempo... agora vem a borda de subida do clock.','clock');yield Ed();
+ yield say('Na borda, o estado virou 100 (SUBINDO) e só agora o MOORE sobe. A fita mostra em amarelo: Mealy antecipou Moore em um ciclo.','ribbon');yield Ho(11);
+ yield say('As portas fecham e a cabine sobe. No diagrama, faíscas percorrem a seta de 000 para 100.','crt');yield Ed();
+ yield say('Passamos pelo 1º andar. O sensor diz "andar 1", mas o destino é o 2º. Então a máquina continua em 100: é o laço do nó SUBINDO.','crt');yield Ho(11);
+ yield say('Seguindo viagem...','shaft');yield Ed();
+ yield say('Chegamos! Estado 010: 2º andar, parado. As portas abrem e os dois motores caem para 0 no mesmo instante.','led');yield Ho(11);
+ yield say('Tudo calmo em 010. Veja na fita: só o ciclo da chamada ficou amarelo. Esse é o adiantamento do Mealy.','ribbon');yield Wt(12);
+ yield say('Segunda experiência: o GLITCH. Vou injetar um ruído curtinho na entrada, que some antes da próxima borda do clock.','buttons');yield Wt(10);
+ yield Ph(0.2);yield Ac(glitch);yield Wt(0.8);
+ yield say('Olhe o MOTOR MEALY: deu um pico falso! Ele obedeceu ao ruído na hora. Na vida real isso poderia ligar o motor por engano.','mealy');yield Ho(11);
+ yield say('Agora a borda do clock chega...','clock');yield Ed();
+ yield say('O ruído já tinha sumido antes da borda. O estado continua 010 e o MOORE ficou em 0 o tempo todo. Moore filtra glitches entre clocks!','moore');yield Ho(12);
+ yield say('Resumindo: Mealy é mais rápido, mas sensível a ruído. Moore espera o clock, e por isso é mais estável.','scope');yield Wt(11);
+ yield say('Para fechar, vamos chamar o Térreo e ver o estado 101, DESCENDO.','buttons');yield Wt(7);
+ yield Ph(0.25);yield Ac(()=>pressCall(0));yield Wt(0.5);
+ yield say('Mais uma vez o Mealy sobe antes. Em 101 a seta para baixo acende e a cabine desce.','mealy');yield Ho(10);
+ yield Ed();yield say('Estado 101: descendo. O MOORE acompanha o estado, não a entrada.','crt');yield Wt(6);
+ yield Ed();yield say('Passou pelo 1º andar e continua em 101, até o sensor acusar o andar 0.','crt');yield Wt(5);
+ yield Ed();yield say('De volta ao 000! A FSM fechou o ciclo: estado + entrada determinam o próximo estado.','led');yield Wt(11);
+ yield say('Recapitulando: 5 estados, 3 bits, Mealy (reage à entrada) e Moore (só ao estado). Obrigado por assistir! Use Step e Pausar para explorar.','shaft');yield Wt(12);
+ yield Ac(()=>{film=null;wait=null;focus=null;ui()});
+}
+function filmTick(dt){
+ if(!film)return;filmT+=dt;frozen=false;
+ for(let g=0;g<40;g++){
+  if(wait){
+   frozen=!!wait.fz;
+   if(wait.t!==undefined){wait.t-=dt;dt=0;if(wait.t>0)return}
+   else if(S.sub<wait.until)return;
+   wait=null;frozen=false;
+  }
+  if(!film)return;
+  const n=film.next();if(n.done){film=null;ui();return}
+  const v=n.value;
+  if(v.say!==undefined){cap={text:v.say,chars:0,who:'PROF. BIT'};focus=v.f||null}
+  else if(v.fn)v.fn();
+  else if(v.edge)wait={until:(Math.floor(S.sub/16)+1)*16+2};
+  else if(v.ph!==undefined){let tgt=Math.floor(S.sub/16)*16+Math.round(v.ph*16);if(tgt<S.sub)tgt+=16;wait={until:tgt}}
+  else if(v.t!==undefined)wait={t:v.t,fz:v.fz};
+ }
+}
+/* ---------- geometria do diagrama (tamanho original) ---------- */
+const ND={0:{x:470,y:236},1:{x:680,y:236},2:{x:890,y:236},4:{x:575,y:112},5:{x:790,y:112}};
+const NW=80,NH=48;
+const ED=[[0,4,0,478,168,'CH>0/1'],[1,4,16,656,146,'CH=2/1'],[4,1,16,592,198,'AND1/0'],[4,2,30,790,228,'AND2/0'],[4,4,0,575,52,'PASSA/1'],
+[2,5,0,902,168,'CH<2/1'],[1,5,16,738,200,'CH=0/1'],[5,1,16,724,150,'AND1/0'],[5,0,-30,570,228,'AND0/0'],[5,5,0,790,52,'PASSA/1']].map(e=>({f:e[0],t:e[1],b:e[2],lx:e[3],ly:e[4],l:e[5]}));
+function inNode(p,n,m){return Math.abs(p.x-n.x)<NW/2+m&&Math.abs(p.y-n.y)<NH/2+m}
+ED.forEach(e=>{const a=ND[e.f],b=ND[e.t],pts=[];
+ if(e.f===e.t){for(let i=0;i<=40;i++){const an=i/40*6.283+1.57;pts.push({x:a.x+Math.cos(an)*11,y:a.y-NH/2-10+Math.sin(an)*11})}
+  e.pts=pts.filter((p,i)=>i>2&&i<38);}
+ else{const dx=b.x-a.x,dy=b.y-a.y,L=Math.hypot(dx,dy),cx=(a.x+b.x)/2+(-dy/L)*e.b*1,cy=(a.y+b.y)/2+(dx/L)*e.b*1;
+  for(let i=0;i<=60;i++){const t=i/60;pts.push({x:(1-t)*(1-t)*a.x+2*(1-t)*t*cx+t*t*b.x,y:(1-t)*(1-t)*a.y+2*(1-t)*t*cy+t*t*b.y})}
+  e.pts=pts.filter(p=>!inNode(p,a,4)&&!inNode(p,b,6))}
+});
+function edgeIdx(f,t){if(f===t)return f===4?4:9;return ED.findIndex((e,i)=>e.f===f&&e.t===t)}
+/* ---------- desenho ---------- */
+const BTN=[{x:272,y:112,w:124,h:28,cd:2,l:'2º ANDAR [10]'},{x:272,y:144,w:124,h:28,cd:1,l:'1º ANDAR [01]'},{x:272,y:176,w:124,h:28,cd:0,l:'TÉRREO  [00]'}];
+const GLB={x:272,y:214,w:124,h:34};
+const FOC={shaft:[6,2,260,298],led:[268,20,132,88],buttons:[268,108,132,146],crt:[406,2,548,298],scope:[2,302,956,146],ribbon:[2,450,956,76],clock:[2,306,956,29],call:[2,334,956,29],state:[2,361,956,29],mealy:[2,388,956,29],moore:[2,415,956,29]};
+const scan=document.createElement('canvas');scan.width=W;scan.height=H;
+{const s=scan.getContext('2d');s.fillStyle='rgba(0,0,0,.22)';for(let y=0;y<H;y+=3)s.fillRect(0,y,W,1)}
+let Tf=0,now=0;
+function draw(){
+ now=performance.now()/1000;Tf=(S.sub+S.acc)/16;
+ R(0,0,W,H,K.bg);
+ drawShaft();drawScope();drawRibbon();drawCaption();
+ c.drawImage(scan,0,0);
+ drawCRT();
+ if(focus&&FOC[focus]&&Math.floor(now*3)%2===0){const f=FOC[focus];dashRect(f[0],f[1],f[2],f[3],K.ye)}
+}
+function drawShaft(){
+ const moving=S.st>=4,fr=Tf-Math.floor(S.sub/16);
+ const p=moving?S.floor+S.dir*clamp((fr-0.15)/0.7,0,1):S.floor;
+ box(8,2,258,296,K.dim,'#0b0e26');
+ // sala de máquinas
+ box(100,6,100,22,'#5a5f99','#10142e');
+ gear(140,17,7,p*5,K.or);gear(160,17,7,-p*5+0.4,K.ye);
+ // paredes e andares
+ for(let f=0;f<3;f++){const y=264-80*f;
+  R(14,y,246,4,'#5a5f99');
+  T(['TÉRREO','1º ANDAR','2º ANDAR'][f],20,y-72,K.gy);
+  const here=S.st===f;R(206,y-20,10,10,here?K.gr:'#1a2a1a');
+  for(let i=0;i<3;i++)R(26+i*0,y-52+i*0,0,0,K.dim)}
+ for(let y=268;y<296;y+=8)for(let x=14;x<260;x+=16)R(x+((y/8)%2?8:0),y,14,6,'#2a2f66');
+ // poço
+ R(110,28,80,236,'#04050e');R(108,28,2,236,'#5a5f99');R(190,28,2,236,'#5a5f99');
+ for(let y=32;y<260;y+=16){R(112,y,4,2,'#1c2150');R(184,y,4,2,'#1c2150')}
+ // cabine
+ const bot=q2(264-80*p-4),top=bot-64,cx=150;
+ const off=Math.round(p*80)%10;
+ for(let y=28;y<top;y+=2){if(((y+off)%10+10)%10<6){R(cx-4,y,2,2,'#cfd3ff');R(cx+2,y,2,2,'#cfd3ff')}}
+ const cw=q2(30+p*60);
+ for(let y=28;y<cw;y+=2){if(((y-off)%10+10)%10<6)R(183,y,2,2,K.gy)}
+ box(179,cw,10,22,K.gy,'#3a3f66');
+ box(124,top,52,64,'#cfd3ff','#1a1f45');
+ R(126,top+4,48,6,'#0a0c24');T(moving?(S.dir>0?'UP':'DN'):'--',150,top+4,moving?K.ye:K.gy,'center');
+ sprite(cx-16,bot-44,4,Math.floor(now*1.5)%6===0);
+ const dq=Math.round(S.door*6)/6,pw=Math.max(4,Math.round(4+22*dq));
+ for(const sd of[0,1]){const x=sd?176-2-pw:126;R(x,top+12,pw,50,'#7a82c8');
+  for(let xx=0;xx<pw;xx+=6)R(x+xx,top+12,2,50,'#555da0');R(x,top+12,pw,2,'#cfd3ff')}
+ // setas
+ box(208,34,40,76,K.dim,'#0a0d28');
+ const bl=Math.floor(now*4)%2===0;
+ const up=S.st===4&&bl,dn=S.st===5&&bl;
+ tri(228,46,1,up?K.gr:'#17301c');tri(228,98,-1,dn?K.mg:'#3a1438');
+ T('DIR',228,67,K.gy,'center');
+ // painel LED
+ box(268,22,130,84,K.dim,'#0a0d28');
+ ['Q2','Q1','Q0'].forEach((l,i)=>{const x=278+i*40;T(l,x+16,28,K.cy,'center');
+  const b=(S.st>>(2-i))&1;box(x,40,32,40,'#2a0f12',b?'#3a0f12':'#1c0a0c');
+  digit(b,x+6,46,4,b?K.red:'#4a2a2a')});
+ T(NAMES[S.st],333,90,K.ye,'center');
+ // botões
+ BTN.forEach(b=>{const lit=(S.btn&&S.btnCode===b.cd)||(moving&&S.target===b.cd);
+  const pr=performance.now()-S.btnT<150&&S.btn&&S.btnCode===b.cd;
+  box(b.x,b.y,b.w,b.h,lit?K.wh:K.cy,lit?K.cy:'#141a4a');
+  if(pr)R(b.x+2,b.y+2,b.w-4,b.h-4,K.gr);
+  T(b.l,b.x+b.w/2,b.y+10,lit?'#05050c':K.cy,'center')});
+ const gl=S.glitch>0||S.glPend;
+ box(GLB.x,GLB.y,GLB.w,GLB.h,K.or,gl?K.or:'#3a1a08');
+ T('INJETAR',GLB.x+62,GLB.y+7,gl?'#05050c':K.or,'center');T('GLITCH',GLB.x+62,GLB.y+19,gl?'#05050c':K.or,'center');
+ R(272,258,10,10,S.h.clk[S.sub]?K.gr:'#17301c');T('CLK',288,259,K.gy);
+ T(film?'MODO FILME':(paused?'PAUSADO':'MODO LIVRE'),396,259,film?K.ye:K.gy,'right');
+ T(frozen?'TEMPO CONGELADO':'',138,282,K.ye,'center');
+}
+function tri(cx,cy,dir,col){for(let i=0;i<6;i++){const w=i*2+2;R(cx-w,cy+(dir>0?i*2:-i*2)-(dir>0?0:2),w*2,2,col)}}
+/* diagrama de estados: layout original, fundo claro e setas nítidas */
+const CRT_BG='#0a1430',ARR='#8d99ff',LBL='#d2d8ff';
+function arrowHead(p,q,sz){const a=Math.atan2(p.y-q.y,p.x-q.x);c.beginPath();c.moveTo(p.x,p.y);
+ c.lineTo(p.x-sz*Math.cos(a-.45),p.y-sz*Math.sin(a-.45));c.lineTo(p.x-sz*Math.cos(a+.45),p.y-sz*Math.sin(a+.45));c.closePath();c.fill()}
+function drawCRT(){
+ box(406,2,548,298,K.dim,CRT_BG,6);
+ T('DIAGRAMA DE ESTADOS · FSM',420,14,K.gr);
+ c.save();c.lineJoin='round';c.lineCap='round';
+ ED.forEach((e,i)=>{const act=S.edge&&edgeIdx(S.edge.from,S.edge.to)===i&&Tf-S.edge.t0<1.3;
+  const col=act?K.ye:ARR,P=e.pts,n=P.length;
+  c.strokeStyle=col;c.fillStyle=col;c.lineWidth=act?4:3;
+  if(n>4){if(act){c.shadowColor=K.ye;c.shadowBlur=12}
+   c.beginPath();c.moveTo(P[0].x,P[0].y);for(let j=1;j<n;j++)c.lineTo(P[j].x,P[j].y);c.stroke();
+   c.shadowBlur=0;arrowHead(P[n-1],P[n-5],11)}
+  T(e.l,e.lx,e.ly-4,act?K.ye:LBL,'center')});
+ if(S.edge){const u=clamp((Tf-S.edge.t0)/0.9,0,1),e=ED[edgeIdx(S.edge.from,S.edge.to)];
+  if(e&&e.pts.length&&Tf-S.edge.t0<1.1){for(let k=3;k>=0;k--){const pt=e.pts[Math.floor(clamp(u-k*.05,0,1)*(e.pts.length-1))];
+   if(k===0){c.shadowColor=K.cy;c.shadowBlur=12}c.fillStyle=k?'rgba(255,233,74,.55)':K.wh;
+   c.beginPath();c.arc(pt.x,pt.y,k?3.5:6,0,6.283);c.fill();c.shadowBlur=0}}}
+ c.restore();
+ if(S.edge){const e2=ED[edgeIdx(S.edge.from,S.edge.to)],u2=(Tf-S.edge.t0)/0.9;
+  if(e2&&e2.pts.length&&u2>=0&&u2<1.1){const hp=e2.pts[Math.floor(clamp(u2,0,1)*(e2.pts.length-1))];
+   for(let k=0;k<5;k++){const r=Math.floor(now*14+k*7);R(q2(hp.x+((r*37)%15)-7),q2(hp.y+((r*53)%15)-7),2,2,K.cy)}}}
+ for(const k of[0,1,2,4,5]){const n=ND[k],mv=k>=4,act=S.st===k,pl=0.5+0.5*Math.sin(now*6);
+  const col=mv?K.mg:K.cy;
+  if(act){c.globalAlpha=0.25+0.35*pl;R(n.x-NW/2-6,n.y-NH/2-6,NW+12,NH+12,col);c.globalAlpha=1}
+  box(n.x-NW/2,n.y-NH/2,NW,NH,act?K.wh:col,act?'#0d3a46':'#101c40');
+  T(k.toString(2).padStart(3,'0'),n.x,n.y-17,act?K.wh:col,'center');
+  T(NAMES[k],n.x,n.y-5,act?K.wh:LBL,'center');
+  T('M='+(mv?1:0),n.x,n.y+9,mv?K.or:K.gy,'center')}
+ T('ENTRADA/MEALY  CH=CHAMADA',420,270,LBL);T('NÓ=ESTADO  M=SAÍDA MOORE  AND=ANDAR',420,284,LBL);
+}
+/* osciloscópio */
+const CW=856/11,Tl=()=>Tf-8.8,X=t=>Math.round(100+(t-Tl())*CW);
+const RT=[308,335,362,389,416];
+function drawScope(){
+ box(2,302,956,146,K.dim,'#07091c');
+ const lab=[['CLOCK',K.wh],['CHAMADA',K.gr],['ESTADO',K.cy],['MOTOR MEALY',K.mg],['MOTOR MOORE',K.or]];
+ lab.forEach((l,i)=>{const w=l[0].split(' ');if(w.length>1){T(w[0],10,RT[i]+4,l[1]);T(w[1],10,RT[i]+14,l[1])}else T(l[0],10,RT[i]+10,l[1])});
+ c.save();c.beginPath();c.rect(100,304,854,142);c.clip();
+ const tl=Tl();
+ for(let n=Math.ceil(tl);n<=Tf+0.01;n++){const x=X(n);for(let y=306;y<444;y+=6)R(x,y,2,3,'#59508a')}
+ for(let i=0;i<5;i++)R(100,RT[i]+26,854,1,'#12163a');
+ digital(S.h.clk,RT[0],K.wh);digital(S.h.call,RT[1],K.gr);
+ const hl=i=>S.h.me[i]!==S.h.mo[i]?K.ye:K.mg;
+ digital(S.h.me,RT[3],K.mg,hl);digital(S.h.mo,RT[4],K.or);
+ // barramento
+ for(let n=Math.max(0,Math.floor(tl));n<=Math.floor(Tf);n++){const cy=S.cyc[n];if(!cy)continue;
+  const xa=X(n),xb=n+1>Tf?X(Tf):X(n+1),hi=RT[2]+5,lo=RT[2]+21,col=cy.st>=4?K.mg:K.cy;
+  R(xa+3,hi,xb-xa-6,2,col);R(xa+3,lo,xb-xa-6,2,col);
+  for(let k=0;k<3;k++){R(xa+k*1,hi+(k?(k*4):0)+0,2,2,col);}
+  line(xa,(hi+lo)/2,xa+4,hi,col);line(xa,(hi+lo)/2,xa+4,lo,col);
+  if(xb-xa>60){line(xb,(hi+lo)/2,xb-4,hi,col);line(xb,(hi+lo)/2,xb-4,lo,col);
+   T(cy.st.toString(2).padStart(3,'0'),(xa+xb)/2,RT[2]+9,K.wh,'center')}}
+ // agora
+ const nx=X(Tf);for(let y=306;y<444;y+=4)R(nx,y,2,2,K.ye);
+ c.restore();
+ T('CICLO '+Math.floor(Tf),950,306,K.gy,'right');
+}
+function digital(arr,top,col,hl){const hi=top+5,lo=top+21,i0=Math.max(0,Math.floor(Tl()*16)-1),i1=S.sub;
+ for(let i=i0;i<=i1;i++){const xa=X(i/16),xb=i===i1?X(Tf):X((i+1)/16);if(xb<=xa&&i!==i1)continue;
+  const v=arr[i],y=v?hi:lo,cc=hl?hl(i):col;R(xa,y,Math.max(2,xb-xa),2,cc);
+  if(i>0&&arr[i-1]!==v)R(xa,hi,2,lo-hi+2,cc)}}
+function drawRibbon(){
+ box(2,450,956,76,K.dim,'#07091c');
+ const L=['ENTRADA','ESTADO','MEALY','MOORE'],C=[K.gr,K.cy,K.mg,K.or];
+ L.forEach((l,i)=>T(l,10,457+i*18+3,C[i]));
+ c.save();c.beginPath();c.rect(98,452,858,72);c.clip();
+ for(let n=Math.max(0,Math.floor(Tl())-1);n<=Math.floor(Tf);n++){const cy=S.cyc[n];if(!cy)continue;
+  const xa=X(n)+2,w=Math.round(CW)-4,yel=cy.me!==cy.mo;
+  [cy.call,cy.st.toString(2).padStart(3,'0'),cy.me,cy.mo].forEach((v,i)=>{const y=455+i*18;
+   const hi=yel&&(i===2||i===3);
+   box(xa,y,w,16,hi?K.ye:'#3a4090',hi?K.ye:(v==1||(i===1)?'#10163e':'#0a0d28'),2);
+   T(String(v),xa+w/2,y+4,hi?'#05050c':(i===1?(cy.st>=4?K.mg:K.cy):(v==1?C[i]:'#5a5f99')),'center')})}
+ c.restore();
+}
+function wrap(t,maxw){c.font='22px VT323,monospace';const ws=t.split(' ');const out=[];let ln='';for(const w of ws){const tt=ln?ln+' '+w:w;if(c.measureText(tt).width>maxw&&ln){out.push(ln);ln=w}else ln=tt}if(ln)out.push(ln);return out}
+function drawCaption(){
+ box(4,530,952,86,K.cy,'#0d1030',3);R(7,533,946,80,'#0d1030');dashRect(10,536,940,74,'#2a2f66');
+ R(18,525,96,14,K.ye);T(cap.who,66,529,'#05050c','center');
+ const full=cap.text,sh=full.slice(0,Math.floor(cap.chars));
+ const lines=wrap(full,900);let used=0;
+ lines.forEach((l,i)=>{const part=sh.slice(used,used+l.length+1);used+=l.length+1;
+  c.font='22px VT323,monospace';c.fillStyle='#f4f4ff';c.textAlign='left';c.textBaseline='top';c.fillText(part.trimEnd(),22,548+i*20)});
+ if(cap.chars>=full.length&&Math.floor(now*2)%2===0)tri(936,596,-1,K.ye);
+}
+/* ---------- entrada ---------- */
+function pos(e){const r=cv.getBoundingClientRect();return{x:(e.clientX-r.left)*W/r.width,y:(e.clientY-r.top)*H/r.height}}
+function hit(p,b){return p.x>=b.x&&p.x<=b.x+b.w&&p.y>=b.y&&p.y<=b.y+b.h}
+cv.addEventListener('click',e=>{if(film)return;const p=pos(e);BTN.forEach(b=>{if(hit(p,b))pressCall(b.cd)});if(hit(p,GLB))glitch()});
+cv.addEventListener('mousemove',e=>{const p=pos(e);cv.style.cursor=(BTN.some(b=>hit(p,b))||hit(p,GLB))&&!film?'pointer':'default'});
+const $=id=>document.getElementById(id);
+function ui(){$('pause').textContent=paused?'▶ CONTINUAR':'PAUSAR';$('play').textContent=film?'■ PARAR FILME':'▶ PLAY ANIMAÇÃO COMPLETA'}
+function resetAll(){init();film=null;wait=null;frozen=false;filmT=0;stepGoal=0;focus=null;paused=false;
+ cap={text:'Pressione ▶ PLAY ANIMAÇÃO COMPLETA para o filme, ou chame o elevador nos botões do painel. Atalhos: 0 1 2 chamam, G glitch, N step, espaço pausa.',chars:0,who:'SISTEMA'};ui()}
+$('play').onclick=()=>{if(film){resetAll();return}resetAll();film=script();ui()};
+$('reset').onclick=resetAll;
+$('pause').onclick=()=>{paused=!paused;stepGoal=0;ui()};
+$('step').onclick=()=>{paused=true;stepGoal=(Math.floor(S.sub/16)+1)*16;S.acc=0;ui()};
+$('speed').onchange=e=>speed=parseFloat(e.target.value);
+addEventListener('keydown',e=>{if(e.target.tagName==='SELECT')return;const k=e.key.toLowerCase();
+ if(!film){if(k==='0')pressCall(0);if(k==='1')pressCall(1);if(k==='2')pressCall(2);if(k==='g')glitch()}
+ if(k==='n')$('step').click();if(k===' '){e.preventDefault();$('pause').click()}});
+function fit(){const h=innerHeight-$('bar').offsetHeight;const w=Math.min(innerWidth,h*W/H);cv.style.width=Math.floor(w)+'px';cv.style.height=Math.floor(w*H/W)+'px'}
+addEventListener('resize',fit);
+let last=performance.now();
+function loop(t){const dtR=Math.min(0.1,(t-last)/1000);last=t;
+ const dt=dtR*speed;
+ if(!paused||stepGoal){filmTick(dt);if(!frozen)simAdvance(dt)}
+ cap.chars=Math.min(cap.text.length,cap.chars+dtR*48);
+ $('clock').textContent=film?('FILME '+String(Math.floor(filmT/60)).padStart(2,'0')+':'+String(Math.floor(filmT%60)).padStart(2,'0')):'CLK '+(S.h.clk[S.sub]?'▮':'▯');
+ draw();requestAnimationFrame(loop)}
+resetAll();fit();
+(document.fonts&&document.fonts.load?Promise.all([document.fonts.load('8px "Press Start 2P"'),document.fonts.load('22px VT323')]).catch(()=>{}):Promise.resolve()).then(()=>{fit();requestAnimationFrame(loop)});
+</script>
+ </body>
+</html>
